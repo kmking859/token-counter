@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>⚡ Claude Token Counter</title>
+<style>
+  :root {
+    --bg: #060913;
+    --bg-card: #0c1120;
+    --bg-card2: #0f1528;
+    --border: #1c2740;
+    --cyan: #00e5ff;
+    --magenta: #ff2ec4;
+    --green: #00ffa3;
+    --amber: #ffc233;
+    --red: #ff4d6a;
+    --violet: #8b5cf6;
+    --text: #d7e2f4;
+    --dim: #5b6b8c;
+    --mono: 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { background: var(--bg); color: var(--text); font-family: var(--mono); min-height: 100%; }
+  body {
+    background-image:
+      radial-gradient(ellipse 80% 50% at 50% -10%, rgba(0,229,255,0.08), transparent),
+      radial-gradient(ellipse 60% 40% at 90% 110%, rgba(255,46,196,0.06), transparent),
+      repeating-linear-gradient(0deg, transparent 0 39px, rgba(28,39,64,0.25) 39px 40px),
+      repeating-linear-gradient(90deg, transparent 0 39px, rgba(28,39,64,0.25) 39px 40px);
+    padding: 24px clamp(12px, 4vw, 48px) 64px;
+  }
+
+  /* header */
+  header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 24px; }
+  .logo {
+    font-size: 24px; font-weight: 700; letter-spacing: 1px;
+    background: linear-gradient(90deg, var(--cyan), var(--violet), var(--magenta));
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    text-shadow: 0 0 30px rgba(0,229,255,0.35);
+  }
+  .status { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim);
+    border: 1px solid var(--border); border-radius: 999px; padding: 6px 14px; background: var(--bg-card); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); transition: background .3s; }
+  .dot.live { background: var(--green); box-shadow: 0 0 8px var(--green), 0 0 18px var(--green); animation: pulse 1.2s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .45; } }
+  .spacer { flex: 1; }
+  .clock { color: var(--dim); font-size: 12px; }
+
+  /* view toggle */
+  .toggle { display: flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; background: var(--bg-card); }
+  .toggle button {
+    font-family: var(--mono); font-size: 11px; letter-spacing: 1.5px; padding: 8px 18px;
+    background: transparent; color: var(--dim); border: 0; cursor: pointer; transition: all .25s;
+  }
+  .toggle button.on { color: #061018; font-weight: 700; }
+  .toggle button.on.api { background: var(--cyan); box-shadow: 0 0 16px rgba(0,229,255,.5); }
+  .toggle button.on.pro { background: var(--magenta); box-shadow: 0 0 16px rgba(255,46,196,.5); }
+  .gear {
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: 999px;
+    color: var(--dim); width: 34px; height: 34px; cursor: pointer; font-size: 15px;
+  }
+  .gear:hover { color: var(--cyan); border-color: var(--cyan); }
+
+  /* settings */
+  .settings {
+    border: 1px solid var(--border); border-radius: 14px; background: linear-gradient(160deg, var(--bg-card), var(--bg-card2));
+    padding: 16px 20px; margin-bottom: 20px; display: none;
+  }
+  .settings.open { display: block; }
+  .settings .rows { display: flex; gap: 20px; flex-wrap: wrap; align-items: end; }
+  .settings label { display: grid; gap: 6px; font-size: 10px; text-transform: uppercase; letter-spacing: 1.5px; color: var(--dim); }
+  .settings select, .settings input {
+    font-family: var(--mono); background: #0a0f1d; color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px; font-size: 13px; width: 130px;
+  }
+  .settings input:focus, .settings select:focus { outline: none; border-color: var(--cyan); }
+  .settings .note { font-size: 11px; color: var(--dim); margin-top: 10px; max-width: 720px; line-height: 1.5; }
+
+  /* grid + cards */
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin-bottom: 16px; }
+  .card {
+    background: linear-gradient(160deg, var(--bg-card), var(--bg-card2));
+    border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px;
+    position: relative; overflow: hidden;
+  }
+  .card::before {
+    content: ''; position: absolute; inset: 0 0 auto 0; height: 2px;
+    background: linear-gradient(90deg, transparent, var(--accent, var(--cyan)), transparent);
+    opacity: .8;
+  }
+  .card .label { font-size: 11px; text-transform: uppercase; letter-spacing: 2px; color: var(--dim); margin-bottom: 8px; }
+  .card .value { font-size: clamp(24px, 3vw, 36px); font-weight: 700; color: var(--accent, var(--cyan));
+    text-shadow: 0 0 22px color-mix(in srgb, var(--accent, var(--cyan)) 45%, transparent);
+    font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .card .sub { font-size: 12px; color: var(--dim); margin-top: 6px; }
+  .card.money { --accent: var(--green); }
+  .card.today { --accent: var(--magenta); }
+  .card.rate  { --accent: var(--amber); }
+  .card.violet { --accent: var(--violet); }
+
+  .ratebar { height: 6px; border-radius: 3px; background: #141d33; margin-top: 12px; overflow: hidden; }
+  .ratebar > div { height: 100%; width: 0%; border-radius: 3px;
+    background: linear-gradient(90deg, var(--amber), var(--magenta));
+    box-shadow: 0 0 12px var(--amber); transition: width .6s ease; }
+
+  /* gauge rings */
+  .ringcard { display: flex; gap: 18px; align-items: center; }
+  .ring {
+    --p: 0; --rc: var(--green);
+    width: 94px; height: 94px; min-width: 94px; border-radius: 50%;
+    background: conic-gradient(var(--rc) calc(var(--p) * 1%), #141d33 0);
+    display: grid; place-items: center;
+    box-shadow: 0 0 24px color-mix(in srgb, var(--rc) 25%, transparent);
+    transition: --p .6s;
+  }
+  .ring .in {
+    width: 70px; height: 70px; border-radius: 50%; background: var(--bg-card);
+    display: grid; place-items: center; text-align: center;
+  }
+  .ring .pct { font-size: 18px; font-weight: 700; color: var(--rc, var(--green)); font-variant-numeric: tabular-nums; }
+  .ringmeta .big { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .ringmeta .sub { font-size: 11.5px; color: var(--dim); margin-top: 4px; line-height: 1.5; }
+
+  /* panels */
+  .panels { display: grid; grid-template-columns: 1fr; gap: 16px; }
+  @media (min-width: 980px) { .panels { grid-template-columns: 3fr 2fr; } }
+  .panel { background: linear-gradient(160deg, var(--bg-card), var(--bg-card2));
+    border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px; }
+  .panel h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 2px; color: var(--dim); margin-bottom: 14px;
+    display: flex; align-items: center; gap: 8px; }
+  .panel h2::before { content: '▮'; color: var(--cyan); font-size: 10px; }
+  canvas { width: 100%; display: block; }
+
+  /* breakdown bars */
+  .bk { display: grid; gap: 10px; }
+  .bk .row { display: grid; grid-template-columns: 110px 1fr auto; gap: 10px; align-items: center; font-size: 12px; }
+  .bk .name { color: var(--dim); }
+  .bk .bar { height: 8px; background: #141d33; border-radius: 4px; overflow: hidden; }
+  .bk .bar > div { height: 100%; border-radius: 4px; transition: width .8s cubic-bezier(.2,.8,.2,1); box-shadow: 0 0 10px currentColor; }
+  .bk .num { font-variant-numeric: tabular-nums; color: var(--text); min-width: 80px; text-align: right; }
+
+  /* tables */
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th { text-align: left; color: var(--dim); font-weight: 400; text-transform: uppercase; font-size: 10px;
+    letter-spacing: 1.5px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  td { padding: 8px; border-bottom: 1px solid rgba(28,39,64,.5); font-variant-numeric: tabular-nums; }
+  td.r, th.r { text-align: right; }
+  .pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 11px;
+    border: 1px solid var(--border); color: var(--cyan); background: rgba(0,229,255,0.06); }
+  .cost { color: var(--green); }
+
+  /* feed */
+  .feed { display: grid; gap: 8px; max-height: 360px; overflow-y: auto; }
+  .feed::-webkit-scrollbar { width: 6px; }
+  .feed::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+  .evt { display: flex; gap: 10px; align-items: baseline; font-size: 12px; padding: 8px 10px;
+    border: 1px solid rgba(28,39,64,.6); border-radius: 8px; background: rgba(12,17,32,.5);
+    animation: slideIn .35s ease; }
+  @keyframes slideIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+  .evt .t { color: var(--dim); min-width: 58px; }
+  .evt .proj { color: var(--violet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px; }
+  .evt .tok { margin-left: auto; color: var(--cyan); white-space: nowrap; }
+  .evt .c { color: var(--green); white-space: nowrap; }
+
+  footer { margin-top: 28px; text-align: center; color: var(--dim); font-size: 11px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">⚡ CLAUDE TOKEN COUNTER</div>
+  <div class="status"><span class="dot" id="dot"></span><span id="statusText">connecting…</span></div>
+  <div class="spacer"></div>
+  <div class="toggle">
+    <button id="btnApi" class="api">API BILLING</button>
+    <button id="btnPro" class="pro">PRO PLAN</button>
+  </div>
+  <button class="gear" id="gearBtn" title="Plan settings">⚙</button>
+  <div class="clock" id="clock"></div>
+</header>
+
+<div class="settings" id="settings">
+  <div class="rows">
+    <label>Plan
+      <select id="cfgPlan">
+        <option value="pro">Pro — $20/mo</option>
+        <option value="max5">Max 5× — $100/mo</option>
+        <option value="max20">Max 20× — $200/mo</option>
+        <option value="custom">Custom</option>
+      </select>
+    </label>
+    <label>Monthly price ($)<input type="number" id="cfgPrice" min="0" step="1"></label>
+    <label>5h session limit ($ API value)<input type="number" id="cfgSession" min="1" step="1" placeholder="auto"></label>
+    <label>Weekly limit ($ API value)<input type="number" id="cfgWeekly" min="1" step="1" placeholder="auto"></label>
+  </div>
+  <div class="note">Anthropic doesn't publish exact plan caps, so by default the gauges <b>auto-calibrate</b>:
+    100% = the biggest 5h session / 7-day week ever seen in your logs. If you know roughly where you hit Claude's
+    limit (e.g. the session where you got rate-limited), enter that as an <b>API-equivalent dollar value</b> to pin
+    the scale — leave blank for auto. Settings are saved in your browser.</div>
+</div>
+
+<!-- API billing view -->
+<div class="grid" id="gridApi">
+  <div class="card today">
+    <div class="label">Tokens Today</div>
+    <div class="value" id="todayTokens">0</div>
+    <div class="sub" id="todaySub">—</div>
+  </div>
+  <div class="card money">
+    <div class="label">Spend Today</div>
+    <div class="value" id="todayCost">$0.00</div>
+    <div class="sub" id="lifeCostSub">lifetime: —</div>
+  </div>
+  <div class="card">
+    <div class="label">Lifetime Tokens</div>
+    <div class="value" id="lifeTokens">0</div>
+    <div class="sub" id="lifeSub">—</div>
+  </div>
+  <div class="card rate">
+    <div class="label">Burn Rate <span style="text-transform:none">(tok/min)</span></div>
+    <div class="value" id="rate">0</div>
+    <div class="ratebar"><div id="rateFill"></div></div>
+  </div>
+</div>
+
+<!-- Pro plan view -->
+<div class="grid" id="gridPro" style="display:none">
+  <div class="card today ringcard">
+    <div class="ring" id="ringSession"><div class="in"><div class="pct" id="sessPct">0%</div></div></div>
+    <div class="ringmeta">
+      <div class="label">Session Window (5h)</div>
+      <div class="big" id="sessAmt">$0 / $0</div>
+      <div class="sub" id="sessReset">no active session</div>
+    </div>
+  </div>
+  <div class="card violet ringcard">
+    <div class="ring" id="ringWeekly"><div class="in"><div class="pct" id="weekPct">0%</div></div></div>
+    <div class="ringmeta">
+      <div class="label">Weekly Cap (7d)</div>
+      <div class="big" id="weekAmt">$0 / $0</div>
+      <div class="sub" id="weekSub">rolling 7-day usage</div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="label">API Value Today</div>
+    <div class="value" id="proToday">$0.00</div>
+    <div class="sub" id="proTodaySub">—</div>
+  </div>
+  <div class="card money">
+    <div class="label">Pro Plan Savings (MTD)</div>
+    <div class="value" id="savings">$0</div>
+    <div class="sub" id="savingsSub">—</div>
+  </div>
+</div>
+
+<div class="panels">
+  <div style="display:grid; gap:16px;">
+    <div class="panel">
+      <h2>Live Activity — last 60 minutes</h2>
+      <canvas id="sparkline" height="120"></canvas>
+    </div>
+    <div class="panel">
+      <h2>Daily Usage — last 14 days</h2>
+      <canvas id="daily" height="140"></canvas>
+    </div>
+    <div class="panel">
+      <h2>Cost by Model</h2>
+      <table>
+        <thead><tr><th>Model</th><th class="r">In</th><th class="r">Out</th><th class="r">Cache R/W</th><th class="r">Calls</th><th class="r">Cost</th></tr></thead>
+        <tbody id="modelRows"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div style="display:grid; gap:16px; align-content:start;">
+    <div class="panel">
+      <h2>Token Breakdown</h2>
+      <div class="bk" id="breakdown"></div>
+    </div>
+    <div class="panel">
+      <h2>Live Feed</h2>
+      <div class="feed" id="feed"></div>
+    </div>
+  </div>
+</div>
+
+<footer>reading <span style="color:var(--cyan)">~/.claude/projects</span> · prices per official Anthropic rate card · cache writes billed at 1.25× (5m) / 2× (1h), reads at 0.1×</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+
+// ---- plan config -----------------------------------------------------------
+// session/weekly limits: null = auto-calibrate to your biggest window on record
+const PLAN_DEFAULTS = {
+  pro:   { price: 20,  label: 'Pro' },
+  max5:  { price: 100, label: 'Max 5×' },
+  max20: { price: 200, label: 'Max 20×' },
+};
+function loadCfg() {
+  try {
+    const c = JSON.parse(localStorage.getItem('tc-plan2'));
+    if (c && typeof c.price === 'number') return c;
+  } catch {}
+  return { plan: 'pro', price: 20, session: null, weekly: null };
+}
+let cfg = loadCfg();
+function saveCfg() { localStorage.setItem('tc-plan2', JSON.stringify(cfg)); if (lastSnap) apply(lastSnap); }
+
+function syncSettingsUI() {
+  $('cfgPlan').value = cfg.plan;
+  $('cfgPrice').value = cfg.price;
+  $('cfgSession').value = cfg.session ?? '';
+  $('cfgWeekly').value = cfg.weekly ?? '';
+}
+$('cfgPlan').addEventListener('change', e => {
+  const p = e.target.value;
+  if (p !== 'custom') { cfg.plan = p; cfg.price = PLAN_DEFAULTS[p].price; }
+  else cfg.plan = 'custom';
+  syncSettingsUI(); saveCfg();
+});
+$('cfgPrice').addEventListener('input', e => {
+  const v = parseFloat(e.target.value);
+  if (!isNaN(v) && v >= 0) { cfg.price = v; cfg.plan = 'custom'; $('cfgPlan').value = 'custom'; saveCfg(); }
+});
+for (const [id, key] of [['cfgSession','session'],['cfgWeekly','weekly']]) {
+  $(id).addEventListener('input', e => {
+    const v = parseFloat(e.target.value);
+    cfg[key] = (!isNaN(v) && v > 0) ? v : null;  // blank/invalid → auto
+    saveCfg();
+  });
+}
+$('gearBtn').addEventListener('click', () => $('settings').classList.toggle('open'));
+syncSettingsUI();
+
+// ---- view toggle -----------------------------------------------------------
+let view = localStorage.getItem('tc-view') || 'api';
+function setView(v) {
+  view = v;
+  localStorage.setItem('tc-view', v);
+  $('gridApi').style.display = v === 'api' ? '' : 'none';
+  $('gridPro').style.display = v === 'pro' ? '' : 'none';
+  $('btnApi').classList.toggle('on', v === 'api');
+  $('btnPro').classList.toggle('on', v === 'pro');
+}
+$('btnApi').addEventListener('click', () => setView('api'));
+$('btnPro').addEventListener('click', () => setView('pro'));
+setView(view);
+
+// ---- animated counters -----------------------------------------------------
+const animators = new Map();
+function animateTo(id, target, fmt) {
+  let st = animators.get(id);
+  if (!st) { st = { cur: 0, target: 0, fmt }; animators.set(id, st); }
+  st.target = target; st.fmt = fmt;
+}
+function tickAnim() {
+  for (const [id, st] of animators) {
+    const diff = st.target - st.cur;
+    if (Math.abs(diff) > 0.0001) {
+      st.cur += diff * 0.12;
+      if (Math.abs(st.target - st.cur) < Math.abs(st.target) * 1e-6 + 0.01) st.cur = st.target;
+      $(id).textContent = st.fmt(st.cur);
+    }
+  }
+  requestAnimationFrame(tickAnim);
+}
+requestAnimationFrame(tickAnim);
+
+const fmtInt = n => Math.round(n).toLocaleString();
+const fmtMoney = n => '$' + n.toFixed(n >= 100 ? 0 : 2);
+const fmtCompact = n => {
+  n = Math.round(n);
+  if (n >= 1e9) return (n/1e9).toFixed(2) + 'B';
+  if (n >= 1e6) return (n/1e6).toFixed(2) + 'M';
+  if (n >= 1e4) return (n/1e3).toFixed(1) + 'K';
+  return n.toLocaleString();
+};
+
+// ---- gauges ------------------------------------------------------------------
+function setRing(ringId, pctId, frac) {
+  const pct = Math.max(0, frac * 100);
+  const color = pct >= 95 ? 'var(--red)' : pct >= 75 ? 'var(--amber)' : pct >= 50 ? 'var(--cyan)' : 'var(--green)';
+  const ring = $(ringId);
+  ring.style.setProperty('--p', Math.min(100, pct).toFixed(1));
+  ring.style.setProperty('--rc', color);
+  const el = $(pctId);
+  el.textContent = (pct >= 100 ? Math.round(pct) : pct.toFixed(0)) + '%';
+  el.style.color = color;
+}
+
+function fmtCountdown(ms) {
+  if (ms <= 0) return 'expired';
+  const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000);
+  return (h ? h + 'h ' : '') + m + 'm';
+}
+
+// ---- charts ------------------------------------------------------------------
+function drawSparkline(series) {
+  const c = $('sparkline'), ctx = c.getContext('2d');
+  const W = c.width = c.clientWidth * devicePixelRatio;
+  const H = c.height = 120 * devicePixelRatio;
+  ctx.clearRect(0, 0, W, H);
+  const max = Math.max(...series, 1);
+  const step = W / (series.length - 1);
+  const y = v => H - 6 - (v / max) * (H - 18);
+
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, 'rgba(0,229,255,0.35)');
+  grad.addColorStop(1, 'rgba(0,229,255,0)');
+  ctx.beginPath();
+  ctx.moveTo(0, H);
+  series.forEach((v, i) => ctx.lineTo(i * step, y(v)));
+  ctx.lineTo(W, H);
+  ctx.closePath();
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  ctx.beginPath();
+  series.forEach((v, i) => i ? ctx.lineTo(i * step, y(v)) : ctx.moveTo(0, y(v)));
+  ctx.strokeStyle = '#00e5ff';
+  ctx.lineWidth = 2 * devicePixelRatio;
+  ctx.shadowColor = '#00e5ff'; ctx.shadowBlur = 12 * devicePixelRatio;
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  const lx = (series.length - 1) * step, ly = y(series[series.length - 1]);
+  ctx.beginPath(); ctx.arc(lx - 2, ly, 4 * devicePixelRatio, 0, Math.PI * 2);
+  ctx.fillStyle = '#ff2ec4'; ctx.shadowColor = '#ff2ec4'; ctx.shadowBlur = 14 * devicePixelRatio;
+  ctx.fill(); ctx.shadowBlur = 0;
+
+  ctx.fillStyle = '#5b6b8c';
+  ctx.font = `${10 * devicePixelRatio}px monospace`;
+  ctx.fillText(`peak ${fmtCompact(max)}/min`, 8 * devicePixelRatio, 12 * devicePixelRatio);
+}
+
+function drawDaily(days) {
+  const c = $('daily'), ctx = c.getContext('2d');
+  const W = c.width = c.clientWidth * devicePixelRatio;
+  const H = c.height = 140 * devicePixelRatio;
+  ctx.clearRect(0, 0, W, H);
+  const max = Math.max(...days.map(d => d.tokens), 1);
+  const n = days.length, gap = 6 * devicePixelRatio;
+  const bw = (W - gap * (n - 1)) / n;
+  const chartH = H - 22 * devicePixelRatio;
+
+  days.forEach((d, i) => {
+    const h = Math.max((d.tokens / max) * (chartH - 8), d.tokens > 0 ? 3 : 1);
+    const x = i * (bw + gap), yTop = chartH - h;
+    const grad = ctx.createLinearGradient(0, yTop, 0, chartH);
+    const isToday = i === n - 1;
+    grad.addColorStop(0, isToday ? '#ff2ec4' : '#8b5cf6');
+    grad.addColorStop(1, isToday ? 'rgba(255,46,196,0.15)' : 'rgba(139,92,246,0.12)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(x, yTop, bw, h, 3 * devicePixelRatio);
+    ctx.fill();
+    ctx.fillStyle = '#5b6b8c';
+    ctx.font = `${8.5 * devicePixelRatio}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.fillText(d.day, x + bw / 2, H - 8 * devicePixelRatio);
+  });
+  ctx.textAlign = 'left';
+}
+
+// ---- breakdown bars ----------------------------------------------------------
+function renderBreakdown(t) {
+  const rows = [
+    ['Input',       t.input,      '#00e5ff'],
+    ['Output',      t.output,     '#ff2ec4'],
+    ['Cache Read',  t.cacheRead,  '#00ffa3'],
+    ['Cache Write', t.cacheWrite, '#ffc233'],
+  ];
+  const max = Math.max(...rows.map(r => r[1]), 1);
+  $('breakdown').innerHTML = rows.map(([name, v, col]) => `
+    <div class="row">
+      <span class="name">${name}</span>
+      <div class="bar"><div style="width:${(v / max * 100).toFixed(1)}%; background:${col}; color:${col}"></div></div>
+      <span class="num">${fmtCompact(v)}</span>
+    </div>`).join('');
+}
+
+// ---- model table ---------------------------------------------------------------
+function renderModels(models) {
+  $('modelRows').innerHTML = models.map(m => `
+    <tr>
+      <td><span class="pill">${m.label}</span></td>
+      <td class="r">${fmtCompact(m.input)}</td>
+      <td class="r">${fmtCompact(m.output)}</td>
+      <td class="r">${fmtCompact(m.cacheRead)}/${fmtCompact(m.cacheWrite)}</td>
+      <td class="r">${m.requests.toLocaleString()}</td>
+      <td class="r cost">$${m.cost.toFixed(2)}</td>
+    </tr>`).join('');
+}
+
+// ---- feed ---------------------------------------------------------------------
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+let lastFeedKey = '';
+function renderFeed(recent) {
+  const key = recent.length ? recent[0].ts + recent[0].output : '';
+  if (key === lastFeedKey) return;
+  lastFeedKey = key;
+  $('feed').innerHTML = recent.map(e => {
+    const t = new Date(e.ts);
+    const hh = String(t.getHours()).padStart(2, '0'), mm = String(t.getMinutes()).padStart(2, '0'), ss = String(t.getSeconds()).padStart(2, '0');
+    return `<div class="evt">
+      <span class="t">${hh}:${mm}:${ss}</span>
+      <span class="proj">${esc(e.project || '')}</span>
+      <span class="tok">+${fmtCompact(e.input + e.output + e.cacheRead + e.cacheWrite)}</span>
+      <span class="c">$${e.cost.toFixed(4)}</span>
+    </div>`;
+  }).join('');
+}
+
+// ---- pro plan view ----------------------------------------------------------------
+function applyPlan(s) {
+  const p = s.plan || {};
+  const sess = p.session || { active: false, cost: 0, tokens: 0 };
+  const week = p.weekly || { cost: 0, tokens: 0 };
+  const month = p.month || { cost: 0 };
+  const peakSession = Math.max(p.maxSession?.cost || 0, sess.cost);
+  const peakWeekly = Math.max(p.maxWeekly || 0, week.cost);
+
+  // session ring — manual limit if set, otherwise scaled to your biggest session
+  const sAuto = !cfg.session;
+  const sLimit = cfg.session || Math.max(peakSession, 0.01);
+  const sRecord = sAuto && sess.active && sess.cost > 0 && sess.cost >= peakSession;
+  setRing('ringSession', 'sessPct', sess.cost / sLimit);
+  $('sessAmt').textContent = `$${sess.cost.toFixed(2)} / $${sLimit.toFixed(2)}${sAuto ? ' peak' : ''}`;
+  const resetTxt = sess.active
+    ? `window resets in ${fmtCountdown(sess.end - Date.now())} · ${fmtCompact(sess.tokens)} tok`
+    : 'no active session — next message starts a fresh 5h window';
+  $('sessReset').textContent = sRecord ? `🔥 biggest session on record · ${resetTxt}` : resetTxt;
+
+  // weekly ring
+  const wAuto = !cfg.weekly;
+  const wLimit = cfg.weekly || Math.max(peakWeekly, 0.01);
+  setRing('ringWeekly', 'weekPct', week.cost / wLimit);
+  $('weekAmt').textContent = `$${week.cost.toFixed(2)} / $${wLimit.toFixed(2)}${wAuto ? ' peak' : ''}`;
+  $('weekSub').textContent = wAuto
+    ? `${fmtCompact(week.tokens)} tokens in 7 days · scaled to your biggest week`
+    : `${fmtCompact(week.tokens)} tokens in the last 7 days`;
+
+  // today + savings
+  animateTo('proToday', s.today.cost, fmtMoney);
+  $('proTodaySub').textContent = `${fmtCompact(s.today.tokens)} tokens · would cost this on API billing`;
+
+  const planLabel = PLAN_DEFAULTS[cfg.plan]?.label || 'Custom';
+  const savings = month.cost - cfg.price;
+  const el = $('savings');
+  if (savings >= 0) {
+    animateTo('savings', savings, n => '+$' + n.toFixed(2));
+    el.style.color = 'var(--green)';
+    $('savingsSub').textContent = `$${month.cost.toFixed(2)} API value this month vs $${cfg.price} ${planLabel} — ${(month.cost / Math.max(cfg.price, 1)).toFixed(1)}× plan price`;
+  } else {
+    animateTo('savings', savings, n => '−$' + Math.abs(n).toFixed(2));
+    el.style.color = 'var(--amber)';
+    $('savingsSub').textContent = `$${month.cost.toFixed(2)} API value this month — below the $${cfg.price} ${planLabel} break-even (so far)`;
+  }
+}
+
+// ---- apply snapshot -------------------------------------------------------------
+let peakRate = 1000;
+function apply(s) {
+  const lifeAll = s.totals.input + s.totals.output + s.totals.cacheRead + s.totals.cacheWrite;
+  animateTo('todayTokens', s.today.tokens, fmtCompact);
+  animateTo('todayCost', s.today.cost, fmtMoney);
+  animateTo('lifeTokens', lifeAll, fmtCompact);
+  animateTo('rate', s.rate, fmtInt);
+
+  $('todaySub').textContent = `${fmtCompact(s.today.output)} generated`;
+  $('lifeCostSub').textContent = `lifetime: $${s.totals.cost.toFixed(2)}`;
+  $('lifeSub').textContent = `${s.requests.toLocaleString()} API responses`;
+
+  peakRate = Math.max(peakRate, s.rate, ...s.series);
+  $('rateFill').style.width = Math.min(100, (s.rate / peakRate) * 100) + '%';
+
+  applyPlan(s);
+  drawSparkline(s.series);
+  drawDaily(s.days);
+  renderBreakdown(s.totals);
+  renderModels(s.models);
+  renderFeed(s.recent);
+
+  const burning = s.rate > 0;
+  $('dot').classList.toggle('live', true);
+  $('statusText').textContent = burning ? 'LIVE — tokens flowing' : 'connected · idle';
+  $('statusText').style.color = burning ? 'var(--green)' : '';
+}
+
+// ---- SSE connection --------------------------------------------------------------
+let lastSnap = null;
+function connect() {
+  const es = new EventSource('/api/stream');
+  es.onmessage = ev => { lastSnap = JSON.parse(ev.data); apply(lastSnap); };
+  es.onerror = () => {
+    $('dot').classList.remove('live');
+    $('statusText').textContent = 'reconnecting…';
+    es.close();
+    setTimeout(connect, 2000);
+  };
+}
+connect();
+
+setInterval(() => {
+  $('clock').textContent = new Date().toLocaleString();
+}, 1000);
+
+window.addEventListener('resize', () => { if (lastSnap) { drawSparkline(lastSnap.series); drawDaily(lastSnap.days); } });
+</script>
+</body>
+</html>

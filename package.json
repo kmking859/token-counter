@@ -1,0 +1,12 @@
+{
+  "name": "claude-token-counter",
+  "version": "1.0.0",
+  "description": "Real-time local dashboard for Claude Code token usage and spend",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
