@@ -149,6 +149,13 @@
   .pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 11px;
     border: 1px solid var(--border); color: var(--cyan); background: rgba(0,229,255,0.06); }
   .cost { color: var(--green); }
+  tr.todayrow td { background: rgba(255,46,196,.07); color: var(--text); }
+  tr.todayrow td:first-child { color: var(--magenta); font-weight: 700; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; font-size: 10.5px; color: var(--dim); }
+  .legend span { display: flex; align-items: center; gap: 6px; }
+  .legend i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+  .legend .rate-note { color: var(--dim); }
+  .legend .rate-note b { color: var(--cyan); }
 
   /* feed */
   .feed { display: grid; gap: 8px; max-height: 360px; overflow-y: auto; }
@@ -194,10 +201,10 @@
     <label>5h session limit ($ API value)<input type="number" id="cfgSession" min="1" step="1" placeholder="auto"></label>
     <label>Weekly limit ($ API value)<input type="number" id="cfgWeekly" min="1" step="1" placeholder="auto"></label>
   </div>
-  <div class="note">Anthropic doesn't publish exact plan caps, so by default the gauges <b>auto-calibrate</b>:
-    100% = the biggest 5h session / 7-day week ever seen in your logs. If you know roughly where you hit Claude's
-    limit (e.g. the session where you got rate-limited), enter that as an <b>API-equivalent dollar value</b> to pin
-    the scale — leave blank for auto. Settings are saved in your browser.</div>
+  <div class="note">The session &amp; weekly gauges show your <b>real plan usage</b>, read live from Claude's
+    own usage endpoint (the same numbers as Settings → Usage in the app) — no configuration needed. The monthly
+    price drives the savings math. The session/weekly limit fields are only a <b>fallback estimate</b> used if you're
+    signed out or the usage API is unreachable. Settings are saved in your browser.</div>
 </div>
 
 <!-- API billing view -->
@@ -237,8 +244,8 @@
   <div class="card violet ringcard">
     <div class="ring" id="ringWeekly"><div class="in"><div class="pct" id="weekPct">0%</div></div></div>
     <div class="ringmeta">
-      <div class="label">Weekly Cap (7d)</div>
-      <div class="big" id="weekAmt">$0 / $0</div>
+      <div class="label">Weekly Limit (7d)</div>
+      <div class="big" id="weekAmt">—</div>
       <div class="sub" id="weekSub">rolling 7-day usage</div>
     </div>
   </div>
@@ -263,6 +270,24 @@
     <div class="panel">
       <h2>Daily Usage — last 14 days</h2>
       <canvas id="daily" height="140"></canvas>
+    </div>
+    <div class="panel">
+      <h2>Daily Breakdown — tokens &amp; cost</h2>
+      <table>
+        <thead><tr>
+          <th>Day</th><th class="r">Input</th><th class="r">Output</th>
+          <th class="r">Cache R</th><th class="r">Cache W</th>
+          <th class="r">Total</th><th class="r">Cost</th><th class="r">$/1M</th>
+        </tr></thead>
+        <tbody id="dailyRows"></tbody>
+      </table>
+      <div class="legend">
+        <span><i style="background:var(--cyan)"></i>Input — full price</span>
+        <span><i style="background:var(--magenta)"></i>Output — ~5× input</span>
+        <span><i style="background:var(--green)"></i>Cache Read — 0.1×</span>
+        <span><i style="background:var(--amber)"></i>Cache Write — 1.25–2×</span>
+        <span class="rate-note"><b>$/1M</b> = your blended cost per million tokens that day</span>
+      </div>
     </div>
     <div class="panel">
       <h2>Cost by Model</h2>
@@ -394,6 +419,22 @@ function fmtCountdown(ms) {
   const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000);
   return (h ? h + 'h ' : '') + m + 'm';
 }
+function resetCountdown(iso) {
+  const d = new Date(iso), ms = d - Date.now();
+  if (ms <= 0) return 'resetting…';
+  if (ms >= 24 * 3600000) {
+    return `resets ${d.toLocaleDateString([], { weekday: 'short' })} ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+  }
+  return `resets in ${fmtCountdown(ms)}`;
+}
+function planUsageNote(pu) {
+  switch (pu && pu.error) {
+    case 'no_credentials': return 'sign in to Claude Code for real plan %';
+    case 'token_expired': return 'token expired — run any claude command to refresh';
+    case 'fetch_failed': return 'estimate — couldn’t reach usage API';
+    default: return pu && pu.error ? `estimate (${pu.error})` : 'estimate from local logs';
+  }
+}
 
 // ---- charts ------------------------------------------------------------------
 function drawSparkline(series) {
@@ -480,6 +521,30 @@ function renderBreakdown(t) {
     </div>`).join('');
 }
 
+// ---- daily breakdown table -------------------------------------------------------
+function renderDailyTable(days) {
+  const todayKey = days[days.length - 1].fullDay;
+  const rows = days.filter(d => d.tokens > 0).reverse();
+  if (!rows.length) {
+    $('dailyRows').innerHTML = '<tr><td colspan="8" style="color:var(--dim)">no usage recorded yet</td></tr>';
+    return;
+  }
+  $('dailyRows').innerHTML = rows.map(d => {
+    const rate = d.tokens ? (d.cost / d.tokens * 1e6) : 0;   // blended $ per 1M tokens
+    const isToday = d.fullDay === todayKey;
+    return `<tr class="${isToday ? 'todayrow' : ''}">
+      <td>${isToday ? 'Today' : d.day}</td>
+      <td class="r">${fmtCompact(d.input)}</td>
+      <td class="r">${fmtCompact(d.output)}</td>
+      <td class="r">${fmtCompact(d.cacheRead)}</td>
+      <td class="r">${fmtCompact(d.cacheWrite)}</td>
+      <td class="r">${fmtCompact(d.tokens)}</td>
+      <td class="r cost">$${d.cost.toFixed(2)}</td>
+      <td class="r" style="color:var(--dim)">$${rate.toFixed(2)}</td>
+    </tr>`;
+  }).join('');
+}
+
 // ---- model table ---------------------------------------------------------------
 function renderModels(models) {
   $('modelRows').innerHTML = models.map(m => `
@@ -518,28 +583,35 @@ function applyPlan(s) {
   const sess = p.session || { active: false, cost: 0, tokens: 0 };
   const week = p.weekly || { cost: 0, tokens: 0 };
   const month = p.month || { cost: 0 };
-  const peakSession = Math.max(p.maxSession?.cost || 0, sess.cost);
-  const peakWeekly = Math.max(p.maxWeekly || 0, week.cost);
+  const pu = s.planUsage || {};
 
-  // session ring — manual limit if set, otherwise scaled to your biggest session
-  const sAuto = !cfg.session;
-  const sLimit = cfg.session || Math.max(peakSession, 0.01);
-  const sRecord = sAuto && sess.active && sess.cost > 0 && sess.cost >= peakSession;
-  setRing('ringSession', 'sessPct', sess.cost / sLimit);
-  $('sessAmt').textContent = `$${sess.cost.toFixed(2)} / $${sLimit.toFixed(2)}${sAuto ? ' peak' : ''}`;
-  const resetTxt = sess.active
-    ? `window resets in ${fmtCountdown(sess.end - Date.now())} · ${fmtCompact(sess.tokens)} tok`
-    : 'no active session — next message starts a fresh 5h window';
-  $('sessReset').textContent = sRecord ? `🔥 biggest session on record · ${resetTxt}` : resetTxt;
+  // ---- SESSION ring -------------------------------------------------------
+  if (pu.available && pu.session) {
+    // REAL plan usage — same figure as the Claude app's Settings → Usage
+    setRing('ringSession', 'sessPct', pu.session.utilization / 100);
+    $('sessAmt').textContent = resetCountdown(pu.session.resetsAt);
+    $('sessReset').textContent = `live plan usage · $${sess.cost.toFixed(2)} API value · synced ${new Date(pu.fetchedAt).toLocaleTimeString()}`;
+  } else {
+    // fallback: estimate from local token logs vs your biggest past session
+    const sBase = (cfg.session > 0) ? cfg.session : (p.maxSession?.cost || 0);
+    setRing('ringSession', 'sessPct', sBase > 0 ? sess.cost / sBase : 0);
+    $('sessAmt').textContent = sBase > 0 ? `$${sess.cost.toFixed(2)} / $${sBase.toFixed(2)} est` : `$${sess.cost.toFixed(2)}`;
+    $('sessReset').textContent = `${planUsageNote(pu)} · ${sess.active ? 'resets in ' + fmtCountdown(sess.end - Date.now()) : 'no active session'}`;
+  }
 
-  // weekly ring
-  const wAuto = !cfg.weekly;
-  const wLimit = cfg.weekly || Math.max(peakWeekly, 0.01);
-  setRing('ringWeekly', 'weekPct', week.cost / wLimit);
-  $('weekAmt').textContent = `$${week.cost.toFixed(2)} / $${wLimit.toFixed(2)}${wAuto ? ' peak' : ''}`;
-  $('weekSub').textContent = wAuto
-    ? `${fmtCompact(week.tokens)} tokens in 7 days · scaled to your biggest week`
-    : `${fmtCompact(week.tokens)} tokens in the last 7 days`;
+  // ---- WEEKLY ring --------------------------------------------------------
+  if (pu.available && pu.weekly) {
+    setRing('ringWeekly', 'weekPct', pu.weekly.utilization / 100);
+    $('weekAmt').textContent = resetCountdown(pu.weekly.resetsAt);
+    $('weekSub').textContent = pu.weeklyOpus
+      ? `all models · Opus ${pu.weeklyOpus.utilization}% of its weekly cap`
+      : `all models · real plan limit`;
+  } else {
+    const wBase = (cfg.weekly > 0) ? cfg.weekly : (p.maxWeekly || 0);
+    setRing('ringWeekly', 'weekPct', wBase > 0 ? week.cost / wBase : 0);
+    $('weekAmt').textContent = wBase > 0 ? `$${week.cost.toFixed(2)} / $${wBase.toFixed(2)} est` : `$${week.cost.toFixed(2)}`;
+    $('weekSub').textContent = `${fmtCompact(week.tokens)} tok in 7 days · ${planUsageNote(pu)}`;
+  }
 
   // today + savings
   animateTo('proToday', s.today.cost, fmtMoney);
@@ -578,6 +650,7 @@ function apply(s) {
   applyPlan(s);
   drawSparkline(s.series);
   drawDaily(s.days);
+  renderDailyTable(s.days);
   renderBreakdown(s.totals);
   renderModels(s.models);
   renderFeed(s.recent);

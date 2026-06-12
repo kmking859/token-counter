@@ -97,8 +97,8 @@ function record(model, u, ts, project) {
   if (!isNaN(d)) {
     const day = localDay(d);
     let dd = perDay.get(day);
-    if (!dd) { dd = { tokens: 0, output: 0, cost: 0 }; perDay.set(day, dd); }
-    dd.tokens += all; dd.output += outT; dd.cost += cost;
+    if (!dd) { dd = { tokens: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }; perDay.set(day, dd); }
+    dd.tokens += all; dd.input += inT; dd.output += outT; dd.cacheRead += cr; dd.cacheWrite += cw; dd.cost += cost;
 
     const min = Math.floor(d.getTime() / 60000);
     let mb = minuteBuckets.get(min);
@@ -220,8 +220,15 @@ function planWindows(now) {
     };
   }
 
+  // biggest COMPLETED session — exclude the currently-active window so a fresh
+  // session's gauge starts low and climbs toward your historical peak, instead
+  // of the in-progress session always being its own 100%.
   let maxSession = { cost: 0, tokens: 0 };
-  for (const b of blocks) if (b.cost > maxSession.cost) maxSession = { cost: b.cost, tokens: b.tokens };
+  const activeStart = session.active ? last.startHour : null;
+  for (const b of blocks) {
+    if (b.startHour === activeStart) continue;
+    if (b.cost > maxSession.cost) maxSession = { cost: b.cost, tokens: b.tokens };
+  }
 
   const weekly = { cost: 0, tokens: 0 };
   for (let i = 0; i < 7; i++) {
@@ -230,13 +237,16 @@ function planWindows(now) {
     if (v) { weekly.cost += v.cost; weekly.tokens += v.tokens; }
   }
 
-  // biggest 7-day window ever observed
+  // biggest fully-COMPLETED 7-day window (exclude any window overlapping today,
+  // so the rolling current week climbs toward the baseline rather than being it)
   const dayCost = new Map();
   for (const [day, v] of perDay) {
     dayCost.set(Math.floor(Date.parse(day + 'T00:00:00') / 86400000), v.cost);
   }
+  const todayIdx = Math.floor(Date.parse(localDay(now) + 'T00:00:00') / 86400000);
   let maxWeekly = 0;
   for (const start of dayCost.keys()) {
+    if (start + 6 >= todayIdx) continue; // window includes today — it's the "current" one
     let sum = 0;
     for (let i = 0; i < 7; i++) sum += dayCost.get(start + i) || 0;
     if (sum > maxWeekly) maxWeekly = sum;
@@ -249,6 +259,61 @@ function planWindows(now) {
   }
 
   return { session, weekly, month, maxSession, maxWeekly };
+}
+
+// ---------------------------------------------------------------------------
+// Real plan usage — the same figures the Claude app's Settings → Usage panel
+// shows. Read the local OAuth token and poll Anthropic's usage endpoint.
+// The token is read from disk and sent ONLY to api.anthropic.com; it is never
+// exposed to the browser (only the utilization %/reset times are) or logged.
+// ---------------------------------------------------------------------------
+const CRED_PATH = path.join(os.homedir(), '.claude', '.credentials.json');
+const planUsage = {
+  available: false, error: null, fetchedAt: null, plan: null,
+  session: null, weekly: null, weeklyOpus: null, extra: null,
+};
+
+function readOAuthToken() {
+  try {
+    const o = JSON.parse(fs.readFileSync(CRED_PATH, 'utf8')).claudeAiOauth;
+    if (o && o.accessToken) return { token: o.accessToken, sub: o.subscriptionType };
+  } catch {}
+  return null;
+}
+
+async function fetchPlanUsage() {
+  const cred = readOAuthToken();
+  if (!cred) { planUsage.available = false; planUsage.error = 'no_credentials'; broadcast(); return; }
+  try {
+    const res = await fetch('https://api.anthropic.com/api/oauth/usage', {
+      headers: {
+        Authorization: `Bearer ${cred.token}`,
+        'anthropic-beta': 'oauth-2025-04-20',
+        'anthropic-version': '2023-06-01',
+      },
+    });
+    if (res.status === 401) { planUsage.available = false; planUsage.error = 'token_expired'; broadcast(); return; }
+    if (!res.ok) { planUsage.error = 'http_' + res.status; broadcast(); return; }
+    const u = await res.json();
+    const win = w => (w && typeof w.utilization === 'number')
+      ? { utilization: w.utilization, resetsAt: w.resets_at } : null;
+    planUsage.available = true;
+    planUsage.error = null;
+    planUsage.fetchedAt = new Date().toISOString();
+    planUsage.plan = cred.sub || null;
+    planUsage.session = win(u.five_hour);
+    planUsage.weekly = win(u.seven_day);
+    planUsage.weeklyOpus = win(u.seven_day_opus);
+    planUsage.extra = (u.extra_usage && u.extra_usage.is_enabled) ? {
+      utilization: u.extra_usage.utilization,
+      used: u.extra_usage.used_credits,
+      limit: u.extra_usage.monthly_limit,
+      currency: u.extra_usage.currency,
+    } : null;
+  } catch {
+    planUsage.error = 'fetch_failed';
+  }
+  broadcast();
 }
 
 // ---------------------------------------------------------------------------
@@ -272,13 +337,17 @@ function snapshot() {
     series.push(b ? b.tokens : 0);
   }
 
-  // last 14 days
+  // last 14 days — full per-type breakdown
   const days = [];
   for (let i = 13; i >= 0; i--) {
     const d = new Date(now); d.setDate(d.getDate() - i);
     const key = localDay(d);
-    const v = perDay.get(key) || { tokens: 0, output: 0, cost: 0 };
-    days.push({ day: key.slice(5), tokens: v.tokens, cost: v.cost });
+    const v = perDay.get(key) || { tokens: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+    days.push({
+      day: key.slice(5), fullDay: key,
+      tokens: v.tokens, input: v.input, output: v.output,
+      cacheRead: v.cacheRead, cacheWrite: v.cacheWrite, cost: v.cost,
+    });
   }
 
   const models = [...perModel.entries()]
@@ -296,6 +365,7 @@ function snapshot() {
     recent,
     requests: totals.requests,
     plan: planWindows(now),
+    planUsage,
   };
 }
 
@@ -383,6 +453,12 @@ console.log(`Indexed ${totals.requests} API responses in ${Date.now() - t0}ms`);
 console.log(`Lifetime: ${(totals.input + totals.output + totals.cacheRead + totals.cacheWrite).toLocaleString()} tokens | $${totals.cost.toFixed(2)}`);
 
 startWatcher();
+
+// Real plan usage (OAuth) — poll every 45s; the settings panel updates about
+// once a minute, so this stays in step without hammering the endpoint.
+fetchPlanUsage();
+setInterval(fetchPlanUsage, 45000);
+
 server.listen(PORT, () => {
   console.log(`\n  ⚡ Token Counter running at http://localhost:${PORT}\n`);
 });

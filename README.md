@@ -39,27 +39,41 @@ Options (environment variables):
 - **Burn Rate** — tokens consumed per minute, right now
 - **Live Activity** — 60-minute sparkline of token flow
 - **Daily Usage** — 14-day history
+- **Daily Breakdown** — per-day table of tokens split by type (input, output,
+  cache read, cache write), total, cost, and the **blended $/1M** — your
+  effective cost per million tokens that day. Cache-heavy days run cheap
+  (reads bill at 0.1×); output- and cache-write-heavy days cost more, and the
+  $/1M column makes that visible at a glance.
 - **Cost by Model** — per-model token and dollar breakdown
 - **Live Feed** — every API response as it lands, with cost
 
 ### Pro Plan view
-- **Session Window gauge** — Claude plans meter usage in rolling 5-hour
-  sessions; this shows how much of the current window you've used and when
-  it resets
-- **Weekly Cap gauge** — rolling 7-day usage
+- **Session Window gauge** — your **real** 5-hour session usage (%) and reset
+  time, read live from Claude's own usage endpoint — the same number shown in
+  the app under **Settings → Usage**
+- **Weekly Limit gauge** — your real rolling 7-day usage (%) and reset time
 - **API Value Today** — what today's usage would cost on pay-as-you-go
 - **Plan Savings (MTD)** — month-to-date API-equivalent value minus your plan
-  price, e.g. `+$25 saved — 2.2× plan price`
+  price, e.g. `+$50 saved — 3.2× plan price`
 
-**How the gauges scale:** Anthropic doesn't publish exact plan caps (they
-vary by model mix and load), so by default the gauges **auto-calibrate** —
-100% is the biggest 5-hour session / 7-day week ever seen in your logs.
-That means the gauge can't read "over"; a record-setting session simply
-becomes the new 100% (flagged 🔥). If you know roughly where you actually
-hit Claude's limit (e.g. the session where you got rate-limited), open **⚙**
-and enter that as an API-equivalent dollar amount to pin the scale. The ⚙
-panel also sets your plan (Pro / Max 5× / Max 20× / custom) for the savings
-math. Settings persist in your browser.
+**Where the real percentages come from:** Anthropic doesn't publish plan caps
+as token counts, so a local estimate can never match the app. Instead the
+server reads your Claude Code OAuth token from `~/.claude/.credentials.json`
+and polls `https://api.anthropic.com/api/oauth/usage` every 45 seconds — the
+exact endpoint the desktop/web app's usage panel uses. The gauges therefore
+match your settings panel and update in near real time as you work (across
+Code, desktop, and web, since it's one account-wide meter).
+
+> **Security:** the token is read locally and sent **only** to Anthropic's own
+> API. It is never exposed to the browser (only the utilization % and reset
+> times are sent to the page), never logged, and never written to the repo.
+> `~/.claude/.credentials.json` lives in your home directory, not here.
+
+**Fallback:** if you're signed out or the usage API is unreachable, the gauges
+fall back to an estimate from your local token logs, scaled to your biggest
+past session / week (you can pin a manual limit in **⚙**). The ⚙ panel also
+sets your plan price (Pro / Max 5× / Max 20× / custom) for the savings math.
+Settings persist in your browser.
 
 ## Pricing
 
